@@ -1,0 +1,70 @@
+/* ========== 全局样式重置 ========== */
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+}
+
+body {
+  font-family: 'Microsoft YaHei', 'Segoe UI', sans-serif;
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+#app {
+  width: 100%;
+  min-height: 100vh;
+}
+
+/* ========== GIS 科技风背景 ========== */
+.gis-background {
+  min-height: 100vh;
+  background: linear-gradient(135deg, #0a1628 0%, #1a2744 50%, #0d1f3c 100%);
+  position: relative;
+  padding: 20px;
+}
+
+/* 网格图案 */
+.grid-pattern {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-image:
+    linear-gradient(rgba(59, 130, 246, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(59, 130, 246, 0.03) 1px, transparent 1px);
+  background-size: 50px 50px;
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* ========== 主容器 ========== */
+.main-container {
+  position: relative;
+  z-index: 1;
+  width: 95%;
+  max-width: 1800px;
+  margin: 0 auto;
+}
+
+/* ========== 底部区域 ========== */
+.bottom-row {
+  display: flex;
+  gap: 20px;
+  align-items: stretch;
+}
+
+/* ========== 响应式调整 ========== */
+@media (max-width: 1200px) {
+  .bottom-row {
+    flex-direction: column;
+  }
+}

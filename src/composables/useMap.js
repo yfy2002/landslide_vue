@@ -1,183 +1,308 @@
-// 地图相关Composable
-import { ref, onMounted, shallowRef } from 'vue'
+/**
+ * 地图主 Composable
+ * 组合所有地图功能模块
+ */
+import { ref, shallowRef } from 'vue'
 import Map from 'ol/Map'
 import View from 'ol/View'
-import TileLayer from 'ol/layer/Tile'
-import XYZ from 'ol/source/XYZ'
 import { fromLonLat } from 'ol/proj'
-import ScaleLine from 'ol/control/ScaleLine'
-import VectorLayer from 'ol/layer/Vector'
-import VectorSource from 'ol/source/Vector'
-import GeoJSON from 'ol/format/GeoJSON'
-import { Fill, Stroke, Style } from 'ol/style'
-import { bbox as bboxStrategy } from 'ol/loadingstrategy'
-import Overlay from 'ol/Overlay'
-import { workspace, layerName, colors, levelNames } from '../utils/config'
 
+// 导入各个功能模块
+import {
+  MAP_PROJECTION,
+  CENTER_LON,
+  CENTER_LAT,
+  DEFAULT_ZOOM
+} from './map/constants'
+import { createBaseLayer, changeBaseLayer as changeBaseLayerUtil } from './map/baseLayer'
+import { createVectorLayer, toggleVectorLayer, updateVectorLayerStyle } from './map/vectorLayer'
+import { initPopup, hidePopup as hidePopupUtil } from './map/popup'
+import {
+  createDrawLayer,
+  startDraw,
+  stopDraw,
+  clearDrawings,
+  enableModify,
+  disableModify,
+  getDrawnFeatures,
+  removeDrawnFeature,
+  toggleFeatureVisibility,
+  highlightFeature,
+  clearHighlight,
+  updateFeatureLabel,
+  getFeatureCoordinates,
+  getFeatureCenter
+} from './map/draw'
+
+/**
+ * 地图主 Composable
+ * @param {string} targetId - 地图容器ID
+ * @returns {Object} 地图相关的方法和状态
+ */
 export function useMap(targetId) {
+  // ========== 基础地图对象 ==========
   const map = shallowRef(null)
+  const baseLayer = shallowRef(null)
   const vectorSource = shallowRef(null)
   const vectorLayer = shallowRef(null)
   const popup = shallowRef(null)
 
-  const initMap = () => {
-    const amapSource = new XYZ({
-      url: 'http://webrd01.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=7&x={x}&y={y}&z={z}',
-      attributions: '© 高德地图'
-    })
+  // ========== 绘制相关状态 ==========
+  const drawSource = shallowRef(null)
+  const drawLayer = shallowRef(null)
+  const drawInteraction = shallowRef(null)
+  const modifyInteraction = shallowRef(null)
+  const currentDrawType = ref(null)
 
+  // ========== 弹出框方法 ==========
+  let enablePopupFn = null
+  let disablePopupFn = null
+
+  /**
+   * 初始化地图
+   */
+  const initMap = () => {
+    // 1. 创建底图
+    baseLayer.value = createBaseLayer('vector')
+
+    // 2. 创建地图（禁用默认控件）
     map.value = new Map({
       target: targetId,
-      layers: [new TileLayer({ source: amapSource })],
+      layers: [baseLayer.value],
       view: new View({
-        projection: 'EPSG:3857',
-        center: fromLonLat([114.3, 30.5]),
-        zoom: 7
-      })
+        projection: MAP_PROJECTION,
+        center: fromLonLat([CENTER_LON, CENTER_LAT]),
+        zoom: DEFAULT_ZOOM
+      }),
+      controls: []  // 禁用所有默认控件（包括比例尺和放大缩小按钮）
     })
 
-    // 添加比例尺控件
-    const scaleLine = new ScaleLine({
-      units: 'metric',
-      bar: true,
-      steps: 4,
-      text: true,
-      minWidth: 140
-    })
-    map.value.addControl(scaleLine)
-
-    // 创建矢量图层
-    createVectorLayer()
-
-    // 初始化弹出框
-    initPopup()
-  }
-
-  const createVectorLayer = () => {
-    vectorSource.value = new VectorSource({
-      format: new GeoJSON(),
-      url: function (extent) {
-        return '/geoserver/wfs?service=WFS&version=1.1.0&request=GetFeature&typeName='
-          + workspace + ':' + layerName + '&outputFormat=application/json&srsname=EPSG:3857&bbox='
-          + extent.join(',') + ',EPSG:3857'
-      },
-      strategy: bboxStrategy
-    })
-
-    // 监听添加要素事件
-    vectorSource.value.on('addfeature', (e) => {
-      const f = e.feature
-      let fid = f.getId() || f.get('fid') || f.get('id')
-      if (!fid) fid = 'unknown_' + Math.random().toString(36).substr(2, 8)
-      f.set('fid', String(fid))
-    })
-
-    vectorLayer.value = new VectorLayer({
-      source: vectorSource.value,
-      style: new Style({
-        fill: new Fill({ color: 'rgba(128,128,128,0.5)' }),
-        stroke: new Stroke({ color: '#333', width: 1 })
-      })
-    })
-
+    // 3. 创建矢量图层
+    const vectorResult = createVectorLayer()
+    vectorSource.value = vectorResult.vectorSource
+    vectorLayer.value = vectorResult.vectorLayer
     map.value.addLayer(vectorLayer.value)
+
+    // 5. 创建绘制图层
+    const drawResult = createDrawLayer(map.value)
+    drawSource.value = drawResult.drawSource
+    drawLayer.value = drawResult.drawLayer
+
+    // 6. 初始化弹出框
+    const popupResult = initPopup(map.value, {
+      vectorLayer: vectorLayer.value,
+      drawLayer: drawLayer.value,
+      getDrawState: () => currentDrawType.value
+    })
+    popup.value = popupResult.popup
+    enablePopupFn = popupResult.enablePopup
+    disablePopupFn = popupResult.disablePopup
   }
 
-  const initPopup = () => {
-    const popupElement = document.getElementById('popup')
-    const contentElement = document.getElementById('popup-content')
-
-    popup.value = new Overlay({
-      element: popupElement,
-      positioning: 'bottom-center',
-      stopEvent: true
-    })
-    map.value.addOverlay(popup.value)
-
-    map.value.on('singleclick', (evt) => {
-      const feature = map.value.forEachFeatureAtPixel(evt.pixel, f => f)
-      if (feature) {
-        const props = feature.getProperties()
-        const fid = feature.getId() || props.fid || '未知'
-        let coef = props['降雨影响系数'] ?? props.rainfall_coefficient
-        if (typeof coef === 'number') {
-          coef = coef.toFixed(3)
-        } else {
-          coef = coef !== undefined ? coef : '无'
-        }
-
-        let shap = props['条件因子SHAP之和'] ?? props.shap_sum
-        if (typeof shap === 'number') {
-          shap = shap.toFixed(3)
-        } else {
-          shap = shap !== undefined ? shap : '无'
-        }
-
-        const risk = props.risk !== undefined ? props.risk.toFixed(3) : '未计算'
-        const colorCode = props.colorCode || 1
-        const levelNameText = levelNames[colorCode] || '未知'
-
-        contentElement.innerHTML = `
-          <p><strong>要素ID</strong> <span>${fid}</span></p>
-          <p><strong>降雨影响系数</strong> <span>${coef}</span></p>
-          <p><strong>条件因子SHAP之和</strong> <span>${shap}</span></p>
-          <p><strong>风险指数</strong> <span>${risk}</span></p>
-          <p><strong>风险等级</strong> <span class="risk-level-${colorCode}">${levelNameText}</span></p>
-        `
-        popup.value.setPosition(evt.coordinate)
-        popupElement.style.display = 'block'
-      } else {
-        popupElement.style.display = 'none'
-      }
-    })
+  /**
+   * 切换底图
+   * @param {string} type - 底图类型: 'vector' | 'satellite'
+   */
+  const changeBaseLayer = (type) => {
+    changeBaseLayerUtil(map.value, baseLayer, type)
   }
 
+  /**
+   * 切换矢量图层
+   * @param {boolean} visible - 可见性
+   */
   const toggleLayer = (visible) => {
-    if (vectorLayer.value) {
-      vectorLayer.value.setVisible(visible)
-    }
+    toggleVectorLayer(vectorLayer.value, visible)
   }
 
+  /**
+   * 更新矢量图层样式
+   * @param {Array} results - 计算结果数组
+   */
   const updateLayerStyle = (results) => {
-    const features = vectorSource.value.getFeatures()
-    const fidMap = new Map()
-    features.forEach(f => {
-      const fid = f.getId() || f.get('fid')
-      if (fid) fidMap.set(String(fid), f)
-    })
-
-    results.forEach(item => {
-      const f = fidMap.get(String(item.fid))
-      if (f) {
-        f.set('risk', item.risk)
-        f.set('colorCode', item.colorCode)
-      }
-    })
-
-    // 更新图层样式
-    vectorLayer.value.setStyle((f) => {
-      const code = f.get('colorCode')
-      return new Style({
-        fill: new Fill({ color: colors[code] || colors[0] }),
-        stroke: new Stroke({ color: '#1e293b', width: 1.2 })
-      })
-    })
+    updateVectorLayerStyle(vectorLayer.value, vectorSource.value, results)
   }
 
+  /**
+   * 隐藏弹出框
+   */
   const hidePopup = () => {
     const popupElement = document.getElementById('popup')
-    if (popupElement) {
-      popupElement.style.display = 'none'
+    hidePopupUtil(popupElement)
+  }
+
+  // ========== 绘制功能方法 ==========
+
+  /**
+   * 开始绘制
+   * @param {string} type - 绘制类型: 'Point' | 'Polygon'
+   * @returns {Promise} 绘制完成的Promise
+   */
+  const handleStartDraw = (type) => {
+    if (disablePopupFn) {
+      disablePopupFn()
     }
+    
+    currentDrawType.value = type
+    return startDraw(map.value, drawSource.value, drawInteraction, type).promise
+  }
+
+  /**
+   * 停止绘制
+   */
+  const handleStopDraw = () => {
+    stopDraw(map.value, drawInteraction)
+    disableModify(map.value, modifyInteraction)
+    currentDrawType.value = null
+    
+    if (enablePopupFn) {
+      enablePopupFn()
+    }
+  }
+
+  /**
+   * 清除所有绘制的要素
+   */
+  const handleClearDrawings = () => {
+    clearDrawings(drawSource.value, map.value, drawInteraction)
+    disableModify(map.value, modifyInteraction)
+    currentDrawType.value = null
+    
+    if (enablePopupFn) {
+      enablePopupFn()
+    }
+  }
+
+  /**
+   * 开启编辑模式
+   */
+  const handleEnableModify = () => {
+    if (disablePopupFn) {
+      disablePopupFn()
+    }
+    
+    const onExitModify = () => {
+      currentDrawType.value = null
+      if (enablePopupFn) {
+        enablePopupFn()
+      }
+    }
+    
+    enableModify(map.value, modifyInteraction, drawSource.value, onExitModify)
+    currentDrawType.value = 'modify'
+  }
+
+  /**
+   * 关闭编辑模式
+   */
+  const handleDisableModify = () => {
+    disableModify(map.value, modifyInteraction)
+    currentDrawType.value = null
+    
+    if (enablePopupFn) {
+      enablePopupFn()
+    }
+  }
+
+  /**
+   * 获取所有绘制的要素
+   * @returns {Array} 要素数组
+   */
+  const handleGetDrawnFeatures = () => {
+    return getDrawnFeatures(drawSource.value)
+  }
+
+  /**
+   * 删除指定的绘制要素
+   * @param {Object} feature - 要删除的要素
+   */
+  const handleRemoveDrawnFeature = (feature) => {
+    removeDrawnFeature(drawSource.value, feature)
+  }
+
+  /**
+   * 切换要素可见性
+   * @param {Object} feature - 要切换可见性的要素
+   */
+  const handleToggleFeatureVisibility = (feature) => {
+    toggleFeatureVisibility(drawLayer.value, feature)
+  }
+
+  /**
+   * 高亮显示要素
+   * @param {Object} feature - 要高亮的要素
+   */
+  const handleHighlightFeature = (feature) => {
+    highlightFeature(feature)
+  }
+
+  /**
+   * 清除高亮
+   */
+  const handleClearHighlight = () => {
+    clearHighlight()
+  }
+
+  /**
+   * 更新要素标签
+   * @param {Object} feature - 要素对象
+   * @param {string} newLabel - 新标签名
+   */
+  const handleUpdateFeatureLabel = (feature, newLabel) => {
+    updateFeatureLabel(feature, newLabel, drawLayer.value)
+  }
+
+  /**
+   * 获取要素坐标信息
+   * @param {Object} feature - 要素对象
+   * @returns {Object} 坐标信息
+   */
+  const handleGetFeatureCoordinates = (feature) => {
+    return getFeatureCoordinates(feature)
+  }
+
+  /**
+   * 获取要素中心坐标
+   * @param {Object} feature - 要素对象
+   * @returns {Array} 中心坐标
+   */
+  const handleGetFeatureCenter = (feature) => {
+    return getFeatureCenter(feature)
   }
 
   return {
+    // 基础地图对象
     map,
+    baseLayer,
     vectorSource,
     vectorLayer,
+    popup,
+    
+    // 基础地图方法
     initMap,
+    changeBaseLayer,
     toggleLayer,
     updateLayerStyle,
-    hidePopup
+    hidePopup,
+    
+    // 绘制相关状态
+    drawSource,
+    drawLayer,
+    currentDrawType,
+    
+    // 绘制相关方法
+    startDraw: handleStartDraw,
+    stopDraw: handleStopDraw,
+    clearDrawings: handleClearDrawings,
+    enableModify: handleEnableModify,
+    disableModify: handleDisableModify,
+    getDrawnFeatures: handleGetDrawnFeatures,
+    removeDrawnFeature: handleRemoveDrawnFeature,
+    toggleFeatureVisibility: handleToggleFeatureVisibility,
+    highlightFeature: handleHighlightFeature,
+    clearHighlight: handleClearHighlight,
+    updateFeatureLabel: handleUpdateFeatureLabel,
+    getFeatureCoordinates: handleGetFeatureCoordinates,
+    getFeatureCenter: handleGetFeatureCenter
   }
 }
