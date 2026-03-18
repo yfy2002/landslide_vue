@@ -1,19 +1,21 @@
+import axios from 'axios'
+
 // API 函数
 export async function checkBackendHealth() {
   try {
-    const res = await fetch('/health')
-    return res.ok
+    const res = await axios.get('/health')
+    return res.status === 200
   } catch {
     return false
   }
 }
 
 export async function calculateRisk(waterRate, rainToday, rainPrior) {
-  const res = await fetch('/calculate', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ water_rate: waterRate, rain_today: rainToday, rain_prior: rainPrior })
+  const res = await axios.post('/calculate', {
+    water_rate: waterRate, 
+    rain_today: rainToday, 
+    rain_prior: rainPrior
   })
-  if (!res.ok) throw new Error('计算失败')
-  return await res.json()
+  if (res.status !== 200) throw new Error('计算失败')
+  return res.data
 }
